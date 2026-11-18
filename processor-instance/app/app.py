@@ -565,6 +565,17 @@ if __name__ == "__main__":
                 "rowid": 386,
             }
 
+        for arg in sys.argv:
+            if arg.startswith("--obsid"):
+                obsid = arg.split("=")[1]
+                print(f"Run for fixed obsid='{obsid}'")
+
+                rows = db.SQL(
+                    f"select * from nirspec_fs_helper where obsid='{obsid}'"
+                )
+                json_data["row"] = dict(rows[0])
+                break
+
         if "row" not in json_data:
             rows = db.SQL(
                 "select * from nirspec_fs_helper where status = 0 ORDER BY RANDOM() LIMIT 1"
@@ -585,6 +596,12 @@ if __name__ == "__main__":
 
         if "--noclean" in sys.argv:
             json_data["clean"] = False
+
+        if "--nosync" in sys.argv:
+            json_data["sync"] = False
+
+        if "--abort" in sys.argv:
+            json_data["abort"] = True
 
         run_one_fs(**json_data)
 
@@ -636,6 +653,14 @@ if __name__ == "__main__":
     elif "--assoc" in sys.argv:
         if "--fixed" in sys.argv:
             json_data["assoc_name"] = "j175356p6510_nexus-center-9263-f115w_00634"
+
+        for arg in sys.argv:
+            if arg.startswith("--assoc_name="):
+                json_data["assoc_name"] = arg.split("=")[1]
+            elif "--nosync" in arg:
+                json_data["sync"] = False
+            elif "--noclean" in arg:
+                json_data["clean"] = False
 
         if "assoc_name" not in json_data:
             rows = db.SQL(
