@@ -526,6 +526,18 @@ if __name__ == "__main__":
         if "--fixed" in sys.argv:
             json_data["file"] = "jw04866002001_03101_00002_nrs2_rate.fits"
 
+        if "--noclean" in sys.argv:
+            json_data["clean"] = False
+
+        if "--nosync" in sys.argv:
+            json_data["sync"] = False
+
+        for arg in sys.argv:
+            if arg.startswith("--file"):
+                file = arg.split("=")[1]
+                print(f"Run for fixed file='{file}'")
+                json_data["file"] = file
+
         if "file" not in json_data:
             rows = db.SQL(
                 "select rate_file, root from preprocess_nirspec where status = 0 ORDER BY RANDOM()"
