@@ -727,6 +727,9 @@ if __name__ == "__main__":
         if "--noclean" in sys.argv:
             json_data["clean"] = False
 
+        if "--restart" in sys.argv:
+            json_data["append"] = False
+
         row = None
         for arg in sys.argv:
             if arg.startswith("--key"):
