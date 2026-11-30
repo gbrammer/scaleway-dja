@@ -1,0 +1,9 @@
+tile*fits*
+*.fits*
+*lock
+lock*
+nirspec_prep*txt
+*finished.txt
+jwst*.asdf
+*history.txt
+Test-jw*
