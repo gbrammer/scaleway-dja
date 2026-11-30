@@ -67,7 +67,7 @@ def initialize_fs_helper_table():
     )
 
 
-def run_one_fixed_slit(row=None, clean=True, **kwargs):
+def run_one_fixed_slit(row=None, clean=True, sync=True, abort=False, **kwargs):
 
     if row is None:
         rows = db.SQL(
@@ -79,23 +79,48 @@ def run_one_fixed_slit(row=None, clean=True, **kwargs):
 
         row = dict(rows[0])
 
+    row["ctime"] = time.time()
+    row["status"] = 1
+
+    rstr = f"{row}"[1:-1].replace(", '", ",\n#    '")
+    
+    print(
+        "############\n#\n"
+        # + yaml.dump(dict(row)).replace("\n", "\n#    ")
+        # + "\n# row = {row}".replace(", '", ",\n#    '")[:-1] + "\n# }"
+        + "# row = {\n#    " + rstr + "\n# }\n"
+        + f"#\n# run_one_fixed_slit(row=row, clean={clean}, sync={sync})"
+        + "\n#\n############"
+    )
+    if abort:
+        return None
+
     if row["query_yaml"]:
         row["query_kwargs"] = yaml.load(row["query_yaml"], Loader=yaml.Loader)
 
     if row["extract_yaml"]:
-        row["extract_kwargs"] = yaml.load(row["extract_yaml"], Loader=yaml.Loader)
+        row["extract_kwargs"] = yaml.load(
+            row["extract_yaml"], Loader=yaml.Loader
+        )
 
-    row["ctime"] = time.time()
-    row["status"] = 1
+    # for k in ["observed_time", "release_time"]:
+    #     if k in row:
+    #         row[k] = float(row[k])
+    # for k in ["rowid"]:
+    #     row[k] = int(row[k])
 
     db_command = """
-    UPDATE nirspec_fs_helper SET status = {status}, ctime = {ctime} WHERE rowid = {rowid}
+    UPDATE nirspec_fs_helper SET status = {status}, ctime = {ctime}
+    WHERE rowid = {rowid}
     """
-    db.execute(db_command.format(**row))
+
+    if sync:
+        db.execute(db_command.format(**row))
 
     for k in row:
         if "time" in k:
             row[k] = float(row[k])
+
     row["rowid"] = int(row["rowid"])
 
     for k in list(row.keys()):
@@ -117,7 +142,7 @@ def run_one_fixed_slit(row=None, clean=True, **kwargs):
         else:
             status = 2
 
-        if slit_info is not None:
+        if (slit_info is not None) & sync:
             print(
                 f"Send {len(slit_info)} rows to nirspec_cutouts for root = '{s3_root}'"
             )
@@ -125,7 +150,7 @@ def run_one_fixed_slit(row=None, clean=True, **kwargs):
             db.execute(f"DELETE FROM nirspec_cutouts WHERE root = '{s3_root}'")
             db.send_to_database("nirspec_cutouts", slit_info, if_exists="append")
 
-        if spec_info is not None:
+        if (spec_info is not None) & sync:
             print(
                 f"Send {len(spec_info)} rows to nirspec_extractions for root = '{s3_root}'"
             )
@@ -136,19 +161,22 @@ def run_one_fixed_slit(row=None, clean=True, **kwargs):
             )
             db.send_to_database("nirspec_extractions", spec_info, if_exists="append")
 
-        print(f"Sync to s3://msaexp-nirspec/extractions/{s3_root}/")
+        if sync:
+            print(f"Sync to s3://msaexp-nirspec/extractions/{s3_root}/")
 
-        os.system(
-            f"aws s3 sync {s3_root}_fs/ s3://msaexp-nirspec/extractions/{s3_root}/"
-            + f' --exclude "*" --include "jw*_s*[12].fits" '
-            + f' --include "{s3_root}_fs.log.txt"'
-            + f' --include "{s3_root}*" --acl "public-read"'
-        )
+            os.system(
+                f"aws s3 sync {s3_root}_fs/ s3://msaexp-nirspec/extractions/{s3_root}/"
+                + f' --exclude "*" --include "jw*_s*[12].fits" '
+                + f' --include "{s3_root}_fs.log.txt"'
+                + f' --include "{s3_root}*" --acl "public-read"'
+            )
 
-        os.system(
-            f"aws s3 cp {s3_root}_fs.log.txt s3://msaexp-nirspec/extractions/{s3_root}/"
-            " --acl public-read"
-        )
+            os.system(
+                f"aws s3 cp {s3_root}_fs.log.txt s3://msaexp-nirspec/extractions/{s3_root}/"
+                " --acl public-read"
+            )
+        else:
+            print("Finished.  sync=False")
 
     except:
         status = 3
@@ -157,13 +185,13 @@ def run_one_fixed_slit(row=None, clean=True, **kwargs):
     row["ctime"] = time.time()
     row["status"] = status
 
-    db.execute(
-        """
-        UPDATE nirspec_fs_helper SET status = {status}, ctime = {ctime} WHERE rowid = {rowid}
-        """.format(
-            **row
+    if sync:
+        db.execute(
+            """
+        UPDATE nirspec_fs_helper SET status = {status}, ctime = {ctime}
+        WHERE rowid = {rowid}
+            """.format(**row)
         )
-    )
 
     if clean & (s3_root is not None):
         files = glob.glob(f"{s3_root}*txt")
@@ -363,26 +391,31 @@ def reduce_fixed_slit_obsid(
         other_slit_files = []
 
     if len(other_slit_files) > 0:
-        other_exposure_groups = slit_combine.split_visit_groups(
-            other_slit_files,
-            join=[0, 1, 3, 5],
-            gratings=slit_combine.SPLINE_BAR_GRATINGS,
-        )
+        try:
+            other_exposure_groups = slit_combine.split_visit_groups(
+                other_slit_files,
+                join=[0, 1, 3, 5],
+                gratings=slit_combine.SPLINE_BAR_GRATINGS,
+            )
 
-        for g in list(other_exposure_groups.keys()):
-            # print(g, len(exposure_groups[g]))
-            if len(other_exposure_groups[g]) == 5:
-                spl = g.split("_")
-                files = [f for f in other_exposure_groups[g]]
-                spl.insert(2, "set1")
-                g1 = "_".join(spl)
-                other_exposure_groups[g1] = files[0::2]
+            for g in list(other_exposure_groups.keys()):
+                # print(g, len(exposure_groups[g]))
+                if len(other_exposure_groups[g]) == 5:
+                    spl = g.split("_")
+                    files = [f for f in other_exposure_groups[g]]
+                    spl.insert(2, "set1")
+                    g1 = "_".join(spl)
+                    other_exposure_groups[g1] = files[0::2]
 
-                spl[2] = "set2"
-                g2 = "_".join(spl)
-                other_exposure_groups[g2] = files[1::2]
+                    spl[2] = "set2"
+                    g2 = "_".join(spl)
+                    other_exposure_groups[g2] = files[1::2]
 
-                _ = other_exposure_groups.pop(g)
+                    _ = other_exposure_groups.pop(g)
+        
+        except FileNotFoundError:
+            other_slit_files = []
+            other_exposure_groups = None
 
     if "exposure_groups" not in extract_kwargs:
         extract_kwargs["exposure_groups"] = exposure_groups

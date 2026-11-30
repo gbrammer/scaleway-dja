@@ -235,6 +235,22 @@ def run_one_fs(**json_data):
     """
     Run a FS object
     """
+    import jwst
+    from packaging.version import Version
+
+    context = None
+    if Version(jwst.__version__) >= Version("3.0"):
+        context = "jwst_1584.pmap"   # 2026-11-23, jwst==3.0.0
+
+    for arg in sys.argv:
+        if arg.startswith("--context"):
+            context = arg.split("=")[1]
+
+    if context is not None:
+        print(f"Use CRDS_CONTEXT='{context}'")
+
+        os.environ["CRDS_CONTEXT"] = context
+    
     rowid = json_data["row"]["rowid"]
     lockfile = os.path.join(WORKING_DIRECTORY, f"fs_{rowid}.lock")
 
@@ -368,12 +384,31 @@ def run_one_assoc(**json_data):
     """
     Run a file with status = 0
     """
+    import jwst
+    from packaging.version import Version
 
     # Match AWS EC2
-    os.environ["CRDS_CONTEXT"] = "jwst_1293.pmap"
+    # if os.getenv('CRDS_CONTEXT') is None:
+    #     context = "jwst_1293.pmap"
+    # else:
+    #     context = os.getenv('CRDS_CONTEXT')
+
+    context = "jwst_1293.pmap"
+    if Version(jwst.__version__) >= Version("3.0"):
+        context = "jwst_1584.pmap"   # 2026-11-23, jwst==3.0.0
+
+    #os.environ["CRDS_CONTEXT"] = "jwst_1293.pmap"
 
     # Catch flats updated 2025-02-18
     # os.environ['CRDS_CONTEXT'] = "jwst_1401.pmap"
+
+    for arg in sys.argv:
+        if arg.startswith("--context"):
+            context = arg.split("=")[1]
+
+    print(f"Use CRDS_CONTEXT='{context}'")
+
+    os.environ["CRDS_CONTEXT"] = context
 
     if "sync" not in json_data:
         json_data["sync"] = True
@@ -431,14 +466,41 @@ if __name__ == "__main__":
     if DO_SLEEP:
         _ = initialize_with_sleep(tmax=16)
 
+    import jwst
+    from packaging.version import Version
+
+    context = None
+    if Version(jwst.__version__) >= Version("3.0"):
+        context = "jwst_1584.pmap"   # 2026-11-23, jwst==3.0.0
+
+    for arg in sys.argv:
+        if arg.startswith("--context"):
+            context = arg.split("=")[1]
+
+    if context is not None:
+        print(f"Use CRDS_CONTEXT='{context}'")
+
+        os.environ["CRDS_CONTEXT"] = context
+
     #####
     # IFU exposure preprocessing
     #####
     if "--ifu" in sys.argv:
+
         if "--fixed" in sys.argv:
             # 15601 jw05766001001_02101_00005_nrs1
             # 14390 jw06579001001_02101_00001
             json_data["rowid"] = 14390
+
+        if "--noclean" in sys.argv:
+            json_data["clean"] = False
+
+        if "--nosync" in sys.argv:
+            json_data["sync"] = False
+
+        for arg in sys.argv:
+            if arg.startswith("--rowid"):
+                json_data["rowid"] = int(arg.split("=")[1])
 
         if "rowid" not in json_data:
             rows = db.SQL(
@@ -508,8 +570,20 @@ if __name__ == "__main__":
 
     elif "--msa-combine" in sys.argv:
         import container
+        for arg in sys.argv:
+            if arg.startswith("--key"):
+                json_data["key"] = arg.split("=")[1]
 
-        result = container.run_one_combine()
+        if "--noclean" in sys.argv:
+            json_data["clean"] = False
+
+        if "--nosync" in sys.argv:
+            json_data["sync"] = False
+
+        if "--noskip" in sys.argv:
+            json_data["skip_existing"] = False
+
+        result = container.run_one_combine(**json_data)
 
     elif "--msa-combine-all" in sys.argv:
         import container
@@ -647,15 +721,44 @@ if __name__ == "__main__":
     elif "--subtile" in sys.argv:
         from grizli.aws.visit_mosaic import run_one_subtile
 
+        if "--nosync" in sys.argv:
+            json_data["sync"] = False
+
+        if "--noclean" in sys.argv:
+            json_data["clean"] = False
+
+        row = None
+        for arg in sys.argv:
+            if arg.startswith("--key"):
+                subtile, filter = arg.split("=")[1].split(',')
+                row = db.SQL(f"""
+                    SELECT subtile_prefix, filter, count(*), max(status) as status
+                    FROM assoc_mosaic_combine
+                    WHERE subtile_prefix = '{subtile}'
+                          AND filter = '{filter}'
+                    GROUP BY subtile_prefix, filter
+                    ORDER BY RANDOM() LIMIT 1
+                """)
+                if len(row) > 0:
+                    row = dict(row[0])
+                    print(
+                        "Run subtile {arg}  ({subtile_prefix} {filter})".format(
+                            arg=arg, **row
+                        )
+                    )
+
         lockfile = os.path.join(WORKING_DIRECTORY, f"subtile_{THIS_HASH}.lock")
 
         with open(lockfile, "w") as fp:
             fp.write(time.ctime() + "\n")
 
         if "--fixed" in sys.argv:
-            result = run_one_subtile(row="test")
+            json_data["sync"] = False
+            json_data["clean"] = False
+
+            result = run_one_subtile(row="test", **json_data)
         else:
-            result = run_one_subtile(row=None)
+            result = run_one_subtile(row=row, **json_data)
 
         os.remove(lockfile)
 

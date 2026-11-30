@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 
 from grizli.aws import db
+import numpy as np
 
 dups = db.SQL("select * from (select file, root, count(*) from nirspec_extractions group by file, root order by count(file)) counts where count > 1")
 

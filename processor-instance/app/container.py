@@ -245,6 +245,11 @@ def handle(raw_event, context):
 
         from grizli.aws import db
 
+        if "sync" in event:
+            sync = event["sync"]
+        else:
+            sync = True
+
         obj = db.SQL(
             f"""
         SELECT * FROM nirspec_extractions_helper
@@ -258,9 +263,22 @@ def handle(raw_event, context):
         for k in ["ctime"]:
             args[k] = float(args[k])
 
+        for k in event:
+            if k not in args:
+                args[k] = event[k]
+
         args["unique_path"] = True
 
         app.logger.info(f"handle_spectrum_extraction(**{args})")
+
+        files = [
+            os.path.basename(file)
+            for file in glob.glob("{root}_{key}/*raw*fits".format(**args))
+        ]
+
+        if len(files) > 0:
+            files.sort()
+            args["files"] = files
 
         try:
             xobj, info, status = combine.handle_spectrum_extraction(**args)
@@ -282,7 +300,8 @@ def handle(raw_event, context):
         WHERE rowid = {args["rowid"]} AND key = '{args['key']}'
             """
             # print(SQL)
-            db.execute(SQL)
+            if sync:
+                db.execute(SQL)
 
     elif event["runmode"] == "tile":
 
@@ -314,19 +333,28 @@ def test_handler_tile():
     return result
 
 
-def run_one_combine():
+def run_one_combine(key=None, **kwargs):
 
-    event = db.SQL("""
-    SELECT root, key FROM nirspec_extractions_helper
-    WHERE status = 0 ORDER BY RANDOM() LIMIT 1
-    """)
+    if key is None:
+        event = db.SQL("""
+        SELECT root, key FROM nirspec_extractions_helper
+        WHERE status = 0 ORDER BY RANDOM() LIMIT 1
+        """)
+    else:
+        event = db.SQL(f"""
+        SELECT root, key FROM nirspec_extractions_helper
+        WHERE key = '{key}'
+        ORDER BY RANDOM() LIMIT 1
+        """)
 
     if len(event) == 0:
         return None
 
     event = dict(event[0])
     event["runmode"] = "msa-combine"
-
+    for k in kwargs:
+        event[k] = kwargs[k]
+            
     if os.path.exists("/GrizliImaging"):
         os.chdir("/GrizliImaging")
 
