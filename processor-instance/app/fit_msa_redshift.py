@@ -21,15 +21,6 @@ import grizli
 import msaexp
 import msaexp.spectrum
 
-test = """
-zfit="(0.1,9)"
-vel=150
-
-url=https://s3.amazonaws.com/msaexp-nirspec/extractions/rubies-egs63-v3/rubies-egs63-v3_prism-clear_4233_61168.spec.fits
-
-file=`echo $url | sed "s/-v3\// /" | awk '{print $2}'`; root=`echo $file | sed "s/-v3/ /" | awk '{print $1 "-v3"}'`; echo $file $root; python -c "import fit_msa_redshift; fit_msa_redshift.run_fit(**{'file': '$file', 'root': '$root', 's3_path': 'msaexp-nirspec/extractions', 'z0': $zfit, 'force_vel_width': $vel, 'scale_disp': 1.3})"; open `echo $file | sed "s/spec.fits/zfit.png/"`
-
-"""
 plt.ioff()
 
 ORIG_TEMPLATES = None
@@ -351,7 +342,7 @@ def test():
     )
 
 
-def run_one(file=None, root=None, sync=True, clean=True, skip_existing=True, zmin=None, zmax=None, **kwargs):
+def run_one(file=None, root=None, sync=True, clean=True, skip_existing=True, zmin=None, zmax=None, zstep=None, **kwargs):
     """
     Query for an object to fit
     """
@@ -395,16 +386,29 @@ def run_one(file=None, root=None, sync=True, clean=True, skip_existing=True, zmi
 
         return None, 99
 
+    event = dict(obj[0])
+
     if zmin is not None:
-        obj[0]["zmin"] = zmin
+        event["zmin"] = zmin
+        if zmax is None:
+            zmax = zmin
+
     if zmax is not None:
-        obj[0]["zmax"] = zmax
+        if zmax < 0:
+            zmax = zmin
+
+        event["zmax"] = zmax
+
+        if zmax <= zmin:
+            zstep = -1
+
+    event["zstep"] = zstep
 
     if file is not None:
         skip_existing = False
 
     result, status = handle_nirspec_redshift(
-        dict(obj[0]), clean=clean, sync=sync, skip_existing=skip_existing
+        event, clean=clean, sync=sync, skip_existing=skip_existing
     )
 
     return result, status
@@ -428,6 +432,7 @@ def handle_nirspec_redshift(
     if not os.path.exists(WORKDIR):
         print(f"mkdir {WORKDIR}")
         os.makedirs(WORKDIR)
+
     elif skip_existing:
         print(f"{WORKDIR} found, skip")
         return None, -1
@@ -455,6 +460,7 @@ def handle_nirspec_redshift(
         root=event["root"],
         s3_path=s3_path,
         z0=[float(event["zmin"]), float(event["zmax"])],
+        zstep=event["zstep"],
         force_vel_width=float(event["vel_width"]),
         scale_disp=float(event["scale_disp"]),
     )
@@ -555,6 +561,7 @@ def run_fit(
     root="rubies-egs61-v2",
     s3_path="msaexp-nirspec/extractions",
     z0=[0.05, 16],
+    zstep=None,
     force_vel_width=-1,
     scale_disp=1.3,
     clean=True,
@@ -691,7 +698,6 @@ def run_fit(
         plot_unit=u.microJansky,
     )
 
-    zstep = None
     smooth_sigma = None
 
     ###########
@@ -720,10 +726,11 @@ def run_fit(
         plt_kwargs["vel_width"] = 100.0 if force_vel_width < 0 else force_vel_width
         plt_kwargs["is_prism"] = False
 
-        zstep = [
-            float(np.maximum(plt_kwargs["vel_width"] / 3.0e5 * 1.4, 0.001)),
-            float(plt_kwargs["vel_width"] / 3.0e5 / 2.5),
-        ]
+        if zstep is None:
+            zstep = [
+                float(np.maximum(plt_kwargs["vel_width"] / 3.0e5 * 1.4, 0.001)),
+                float(plt_kwargs["vel_width"] / 3.0e5 / 2.5),
+            ]
 
         # Emission line templates
         plt_kwargs["eazy_templates"] = [lwt, lrt]
@@ -754,10 +761,11 @@ def run_fit(
         plt_kwargs["vel_width"] = 100.0 if force_vel_width < 0 else force_vel_width
         plt_kwargs["is_prism"] = False
 
-        zstep = [
-            float(np.maximum(plt_kwargs["vel_width"] / 3.0e5 * 1.4, 0.001)),
-            float(plt_kwargs["vel_width"] / 3.0e5 / 5.0),
-        ]
+        if zstep is None:
+            zstep = [
+                float(np.maximum(plt_kwargs["vel_width"] / 3.0e5 * 1.4, 0.001)),
+                float(plt_kwargs["vel_width"] / 3.0e5 / 5.0),
+            ]
 
         plt_kwargs["eazy_templates"] = EAZY_TEMPLATES
 
@@ -790,8 +798,11 @@ def run_fit(
     plt.ioff()
 
     try:
-        _ = msaexp.spectrum.fit_redshift(file=file, z0=z0, zstep=zstep, **plt_kwargs)
+        _ = msaexp.spectrum.fit_redshift(
+            file=file, z0=z0, zstep=zstep, **plt_kwargs
+        )
         fig0, ztab, zfit = _
+        
     except:
         utils.log_exception(utils.LOGFILE, traceback)
         return file, None, None, None, None
@@ -945,49 +956,72 @@ def run_fit(
     return file, ztab, zfit, row, rf_row
 
 
+def handle_from_argv(argv):
+    """
+    Parse keywords from `sys.argv`
+    """
+
+    kwargs = dict(
+        file = None,
+        root = None,
+        clean = False,
+        sync = False,
+        zmin = None,
+        zmax = None,
+        zstep = None,
+    )
+
+    run_all = False
+    MAX_SKIP = 500
+
+    for arg in argv:
+        if arg.startswith("--file"):
+            kwargs["file"] = arg.split("=")[1]
+
+        elif arg.startswith("--max_skip"):
+            MAX_SKIP = int(arg.split("=")[1])
+
+        elif arg.startswith("--root"):
+            kwargs["root"]  = arg.split("=")[1]
+
+        elif arg.startswith("--zmin"):
+            kwargs["zmin"]  = float(arg.split("=")[1])
+
+        elif arg.startswith("--zmax"):
+            kwargs["zmax"]  = float(arg.split("=")[1])
+
+        elif arg.startswith("--zstep"):
+            zst = arg.split("=")[1]
+            if ',' in zst:
+                kwargs["zstep"]  = np.array(zst.split(",")).astype(float)
+            else:
+                kwargs["zstep"]  = float(zst)
+
+        elif arg == "--clean":
+            kwargs["clean"] = True
+
+        elif arg == "--sync":
+            kwargs["sync"] = True
+
+        elif arg == "--all":
+            run_all = True
+
+    status = 0
+
+    all_status = [0]
+
+    while (status != 99) & (all_status.count(-1) < MAX_SKIP):
+        result, status = run_one(**kwargs)
+        all_status.append(status)
+
+        if not run_all:
+            status = 99
+
+    return status
+
+
 if __name__ == "__main__":
 
     import eazy
 
-    print(os.getcwd())
-
-    # if not os.path.exists('templates'):
-    #     eazy.symlink_eazy_inputs()
-    #
-    # print('templates: ', os.path.exists('templates'))
-
-    clean = False
-    file = None
-    sync = False
-    root = None
-    zmin = None
-    zmax = None
-    run_all = False
-
-    for arg in sys.argv:
-        if arg.startswith("--file"):
-            file = arg.split("=")[1]
-        elif arg.startswith("--root"):
-            root = arg.split("=")[1]
-        elif arg.startswith("--zmin"):
-            zmin = float(arg.split("=")[1])
-        elif arg.startswith("--zmax"):
-            zmax = float(arg.split("=")[1])
-        elif arg == "--clean":
-            clean = True
-        elif arg == "--sync":
-            sync = True
-        elif arg == "--all":
-            run_all = True
-
-    if run_all:
-        status = 0
-        while status != 99:
-            result, status = run_one(
-                file=file,
-                root=root, clean=clean, sync=sync, zmin=zmin, zmax=zmax
-            )
-    else:
-        result, status = run_one(
-            file=file, root=root, clean=clean, sync=sync, zmin=zmin, zmax=zmax
-        )
+    status = handle_from_argv(sys.argv)

@@ -593,6 +593,30 @@ if __name__ == "__main__":
             os.chdir(WORKING_DIRECTORY)
             result = container.run_one_combine()
 
+    elif ("--msa-redshift" in sys.argv) | ("--msa-redshift-all" in sys.argv):
+        import fit_msa_redshift
+
+        argv = sys.argv + []
+
+        if "--msa-redshift-all" in sys.argv:
+            argv.append("--all")
+
+        # Defaults are noclean and nosync
+        if "--noclean" not in argv:
+            argv.append("--clean")
+
+        if "--nosync" not in argv:
+            argv.append("--sync")
+
+        lockfile = os.path.join(WORKING_DIRECTORY, f"redshift_{THIS_HASH}.lock")
+
+        with open(lockfile, "w") as fp:
+            fp.write(time.ctime() + "\n")
+
+        status = fit_msa_redshift.handle_from_argv(argv)
+
+        os.remove(lockfile)
+
     #####
     # MSA exposure preprocessing
     #####
