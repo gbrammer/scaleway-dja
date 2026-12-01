@@ -552,6 +552,8 @@ def handle_nirspec_redshift(
         os.chdir(HOME)
         print(f"rmdir {WORKDIR}")
         os.rmdir(WORKDIR)
+    else:
+        os.chdir(HOME)
 
     return row, status
 
@@ -1010,7 +1012,11 @@ def handle_from_argv(argv):
 
     all_status = [0]
 
+    HOME = os.getcwd()
+
     while (status != 99) & (all_status.count(-1) < MAX_SKIP):
+        plt.close("all")
+        os.chdir(HOME)
         result, status = run_one(**kwargs)
         all_status.append(status)
 
