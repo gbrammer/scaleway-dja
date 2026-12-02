@@ -774,6 +774,24 @@ if __name__ == "__main__":
                         )
                     )
 
+            elif arg.startswith("--filter"):
+                filter = arg.split("=")[1]
+
+                row = db.SQL(f"""
+                    SELECT subtile_prefix, filter, count(*), max(status) as status
+                    FROM assoc_mosaic_combine
+                    WHERE status = 0
+                          AND filter = '{filter}'
+                    GROUP BY subtile_prefix, filter
+                    ORDER BY RANDOM() LIMIT 1
+                """)
+
+                if len(row) > 0:
+                    row = dict(row[0])
+                else:
+                    print(f"subtile: no status = 0 found for {filter}")
+                    sys.exit()
+
         lockfile = os.path.join(WORKING_DIRECTORY, f"subtile_{THIS_HASH}.lock")
 
         with open(lockfile, "w") as fp:
