@@ -807,6 +807,69 @@ if __name__ == "__main__":
 
         os.remove(lockfile)
 
+
+    #####
+    # Mosaic subtiles
+    #####
+    elif "--subtile-catalog" in sys.argv:
+        from grizli.aws.visit_mosaic import make_subtile_catalog
+
+        if "--nosync" in sys.argv:
+            json_data["sync"] = False
+
+        if "--noclean" in sys.argv:
+            json_data["clean"] = False
+
+        row = None
+        for arg in sys.argv:
+            if arg.startswith("--key"):
+                subtile = arg.split("=")[1].split(',')[0]
+
+                row = db.SQL(f"""
+                    SELECT subtile_prefix, status
+                    FROM assoc_mosaic_catalog
+                    WHERE subtile_prefix = '{subtile}'
+                    ORDER BY RANDOM() LIMIT 1
+                """)
+
+                if len(row) > 0:
+                    row = dict(row[0])
+                    print(
+                        "Run subtile {arg}  ({subtile_prefix})".format(
+                            arg=arg, **row
+                        )
+                    )
+        
+        if row is None:
+
+            row = db.SQL(f"""
+                SELECT subtile_prefix, status
+                FROM assoc_mosaic_catalog
+                WHERE status = 0
+                ORDER BY RANDOM() LIMIT 1
+            """)
+
+            if len(row) > 0:
+                row = dict(row[0])
+            else:
+                print(f"subtile: no status = 0 in assoc_mosaic_catalog")
+                sys.exit()
+
+        lockfile = os.path.join(
+            WORKING_DIRECTORY, f"subtile-cat_{THIS_HASH}.lock"
+        )
+
+        with open(lockfile, "w") as fp:
+            fp.write(time.ctime() + "\n")
+
+        print("xxx", row)
+
+        json_data['subtile_prefix'] = row['subtile_prefix']
+        
+        result = make_subtile_catalog(**json_data)
+
+        os.remove(lockfile)
+
     #####
     # Imaging association
     #####
